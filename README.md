@@ -142,6 +142,17 @@ The shape of a day:
 
 That's the leverage. Slack messages are compressed by nature — short, fragmented, lots of detail dropped. Your Claude session isn't compressed — it's the full source. When the team asks follow-ups via Slack, the answer comes back from the source, not from a re-read of the broadcast.
 
+### Always-on channels
+
+Subscriptions belong to a session, so a restarted Claude session (`/restart`, a relaunch, an update) comes back with none — connected, but deaf until the agent calls `subscribe_channel` again, which nothing prompts it to do. To keep a channel subscribed across restarts, list its ID in `SLACK_BUS_DEFAULT_CHANNELS` in the daemon's environment:
+
+```bash
+SLACK_BUS_DEFAULT_CHANNELS=C0123ABCD            # one channel
+SLACK_BUS_DEFAULT_CHANNELS=C0123ABCD,C0456EFGH  # several (commas or spaces)
+```
+
+Every session is then subscribed to those channels from the moment it connects, for its whole lifetime — including sessions re-adopted after a daemon restart. Use channel **IDs**, not `#names`; anything that isn't an ID is ignored with a warning in the log. The bot still has to be a member of the channel. Note this applies to *every* session on the bus, and it covers channel subscriptions only — thread subscriptions from `post_message` are still per-session. `bus_status` reports the active list as `default_channels`.
+
 ## Tool surface
 
 22 tools as of v0.5.0. Defined inline in `bus-mcp.ts` under `const TOOLS` — adding one is appending an entry to that array.
@@ -164,7 +175,7 @@ That's the leverage. Slack messages are compressed by nature — short, fragment
 
 ## Known rough edges
 
-- **Subscriptions are ephemeral.** They live in memory and die when the session disconnects. If you restart Claude mid-thread, you lose the subscription. Re-post or `subscribe_thread` to recover.
+- **Subscriptions are ephemeral.** They live in memory and die when the session disconnects. If you restart Claude mid-thread, you lose the subscription. Re-post or `subscribe_thread` to recover. For channels you always want, set `SLACK_BUS_DEFAULT_CHANNELS` (below) so every session starts subscribed.
 - **One Slack app per Socket Mode connection.** If you already run another bot on the same app token (e.g. a [joel-bot](https://github.com/anthropics/claude-code)-style channel bot), they'll fight for the socket. Use a separate Slack app for slack-bus.
 - **Bot self-posts are filtered.** The bus's `message.user === botUserId` guard prevents echo loops, which means you can't validate the inbound path by having Claude post and "see" its own message. A real human (or second Slack identity) has to post for routing to fire.
 - **Idle SSE behavior is unverified.** Observed once: a session that sat idle ~11 min before posting didn't receive the reply notification. Re-test on a fresh session worked. Probably a client-side SSE drop. Instrumentation now logs every notification dispatch outcome — if you see this, the bus log will tell you whether it dispatched OK (client-side) or failed (bus-side).

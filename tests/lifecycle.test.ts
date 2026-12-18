@@ -9,7 +9,9 @@ import {
 	hasActiveSub,
 	isExpired,
 	isIdleExpired,
+	parseDefaultChannels,
 	pruneExpiredSubs,
+	seedDefaultChannels,
 	threadKey,
 	ttlToExpiresAt,
 } from "../lifecycle.ts";
@@ -104,5 +106,53 @@ describe("formatIdle", () => {
 	it("renders hours-and-up with one decimal", () => {
 		expect(formatIdle(26.3 * 3_600_000)).toBe("26.3h");
 		expect(formatIdle(3_600_000)).toBe("1.0h");
+	});
+});
+
+describe("parseDefaultChannels", () => {
+	it("returns nothing for unset or blank input", () => {
+		expect(parseDefaultChannels(undefined)).toEqual({ channels: [], invalid: [] });
+		expect(parseDefaultChannels("  ")).toEqual({ channels: [], invalid: [] });
+	});
+	it("splits on commas and whitespace, preserving order", () => {
+		expect(parseDefaultChannels("C0AAA111, G0BBB222\nD0CCC333").channels).toEqual([
+			"C0AAA111",
+			"G0BBB222",
+			"D0CCC333",
+		]);
+	});
+	it("drops duplicates and empty segments", () => {
+		expect(parseDefaultChannels("C0AAA111,,C0AAA111 ,").channels).toEqual(["C0AAA111"]);
+	});
+	it("reports entries that are not channel IDs instead of subscribing to them", () => {
+		expect(parseDefaultChannels("#hub, C0AAA111, hub, U0USER999")).toEqual({
+			channels: ["C0AAA111"],
+			invalid: ["#hub", "hub", "U0USER999"],
+		});
+	});
+});
+
+describe("seedDefaultChannels", () => {
+	it("adds every default as a session-lifetime sub", () => {
+		const m = new Map<string, number | null>();
+		expect(seedDefaultChannels(m, ["C0AAA111", "C0BBB222"])).toBe(2);
+		expect(m.get("C0AAA111")).toBeNull();
+		expect(m.get("C0BBB222")).toBeNull();
+	});
+	it("is a no-op with no defaults, and leaves other subs alone", () => {
+		const m = new Map<string, number | null>([["C0OTHER99", T0 + 5000]]);
+		expect(seedDefaultChannels(m, [])).toBe(0);
+		expect(m.get("C0OTHER99")).toBe(T0 + 5000);
+	});
+	it("does not count a default that is already session-lifetime", () => {
+		const m = new Map<string, number | null>([["C0AAA111", null]]);
+		expect(seedDefaultChannels(m, ["C0AAA111"])).toBe(0);
+		expect(m.size).toBe(1);
+	});
+	it("upgrades a TTL'd sub on a default channel to session-lifetime", () => {
+		const m = new Map<string, number | null>([["C0AAA111", T0 + 5000]]);
+		expect(seedDefaultChannels(m, ["C0AAA111"])).toBe(1);
+		expect(m.get("C0AAA111")).toBeNull();
+		expect(hasActiveSub(m, "C0AAA111", T0 + 10_000)).toBe(true);
 	});
 });

@@ -39,7 +39,9 @@ import {
 	formatIdle,
 	hasActiveSub,
 	isIdleExpired,
+	parseDefaultChannels,
 	pruneExpiredSubs,
+	seedDefaultChannels,
 	threadKey,
 	ttlToExpiresAt,
 } from "./lifecycle.ts";
@@ -67,6 +69,13 @@ const SLACK_BOT_TOKEN = process.env.SLACK_BOT_TOKEN;
 const SLACK_APP_TOKEN = process.env.SLACK_APP_TOKEN;
 if (!SLACK_BOT_TOKEN) throw new Error("SLACK_BOT_TOKEN is required");
 if (!SLACK_APP_TOKEN) throw new Error("SLACK_APP_TOKEN is required");
+
+// Channels every session is subscribed to from the moment it exists (comma- or
+// whitespace-separated channel IDs). Subscriptions are otherwise per-session and
+// in-memory, so a client restart leaves the new session deaf until the agent
+// re-subscribes — which nothing prompts it to do. See lifecycle.ts.
+const { channels: DEFAULT_CHANNELS, invalid: INVALID_DEFAULT_CHANNELS } =
+	parseDefaultChannels(process.env.SLACK_BUS_DEFAULT_CHANNELS);
 
 const BOOT_TIME_MS = Date.now();
 
@@ -1907,6 +1916,7 @@ const TOOLS: Tool[] = [
 				bot_user_id: myId,
 				uptime_seconds: Math.floor((now - BOOT_TIME_MS) / 1000),
 				idle_reap_seconds: Math.floor(IDLE_REAP_MS / 1000),
+				default_channels: DEFAULT_CHANNELS,
 				// Inbound Socket Mode link health (replies/reactions). Outbound
 				// posting uses the Web API independently and isn't reflected here.
 				slack: {
@@ -2010,6 +2020,10 @@ function buildSessionServer(adoptId?: string): {
 				channels: new Map(),
 				lastSeen: Date.now(),
 			};
+			const seeded = seedDefaultChannels(session.channels, DEFAULT_CHANNELS);
+			if (seeded > 0) {
+				log(`session ${sid} subscribed to ${seeded} default channel(s): ${DEFAULT_CHANNELS.join(", ")}`);
+			}
 			sessions.set(sid, session);
 		},
 		onsessionclosed: (sid) => {
@@ -2102,9 +2116,13 @@ function buildSessionServer(adoptId?: string): {
 			channels: restored?.channels ?? new Map(),
 			lastSeen: Date.now(),
 		};
+		// Seed after rehydration: covers the "none retained" case (daemon restart,
+		// retained subs past TTL), where the re-adopted session would otherwise
+		// render a live pipe yet route zero events.
+		const seeded = seedDefaultChannels(session.channels, DEFAULT_CHANNELS);
 		sessions.set(adoptId, session);
 		log(
-			`session RE-ADOPTED: ${adoptId} (coerced _initialized; rehydrated ${session.threads.size} thread + ${session.channels.size} channel sub(s)${restored ? "" : " — none retained"})`,
+			`session RE-ADOPTED: ${adoptId} (coerced _initialized; rehydrated ${session.threads.size} thread + ${session.channels.size} channel sub(s)${restored ? "" : " — none retained"}${seeded > 0 ? `; ${seeded} from default channels` : ""})`,
 		);
 	}
 
@@ -2335,8 +2353,13 @@ log(
 	`slack-bus v${VERSION} starting — instance=${INSTANCE} port=${PORT} pid=${process.pid} bun=${process.versions.bun ?? "?"}`,
 );
 log(
-	`config — idle_reap=${IDLE_REAP_MS / 1000}s reaper_interval=${REAPER_INTERVAL_MS / 1000}s keepalive=${KEEPALIVE_MS / 1000}s log=${LOG_FILE}`,
+	`config — idle_reap=${IDLE_REAP_MS / 1000}s reaper_interval=${REAPER_INTERVAL_MS / 1000}s keepalive=${KEEPALIVE_MS / 1000}s default_channels=${DEFAULT_CHANNELS.length ? DEFAULT_CHANNELS.join(",") : "none"} log=${LOG_FILE}`,
 );
+if (INVALID_DEFAULT_CHANNELS.length > 0) {
+	log(
+		`WARNING: SLACK_BUS_DEFAULT_CHANNELS — ignoring value(s) that are not channel IDs (use IDs like C0123ABCD, not #names): ${INVALID_DEFAULT_CHANNELS.join(", ")}`,
+	);
+}
 
 // Test harness only (DIG-279 re-adopt validation): boot HTTP-transport-only with
 // no Socket Mode, so a test instance on a spare port never contends for the

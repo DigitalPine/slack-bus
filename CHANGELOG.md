@@ -2,6 +2,23 @@
 
 All notable changes to slack-bus. Dates are when the version landed on `main`.
 
+## Unreleased — Default channel subscriptions
+
+A restarted Claude session gets a new sid and an empty subscription set, and
+nothing prompts the agent to re-subscribe — so it sits connected but deaf (seen
+live: a `/restart` right after `subscribe_channel` left the channel sub stranded
+on the old, closed session while the live one routed zero events).
+
+- **`SLACK_BUS_DEFAULT_CHANNELS`** — comma/whitespace-separated channel IDs every
+  session is subscribed to (session-lifetime) the moment it exists. Seeded on both
+  session-creation paths: a fresh `initialize` and a re-adoption, so it also covers
+  the "none retained" reconnect after a daemon restart.
+- Values that aren't conversation IDs (e.g. `#hub`) are ignored with a startup
+  warning rather than becoming a sub key that can never match.
+- `bus_status` reports `default_channels`; the startup config line logs them.
+- Parsing/seeding live in `lifecycle.ts` as pure helpers with unit tests.
+  Unset = no behavior change.
+
 ## 0.8.2 — 2026-07-30 — Idle SSE keepalive + push-pipe liveness (DIG-311)
 
 The *killing* half of the "subscribed but render-dead" zombie (v0.8.1 fixed the
