@@ -13,6 +13,10 @@
     /Users/YOU/Code/slack-bus              → wherever you cloned this repo
     SLACK_BOT_TOKEN / SLACK_APP_TOKEN      → tokens from your Slack app
 
+  Optional: to keep channels subscribed across Claude session restarts, add
+  SLACK_BUS_DEFAULT_CHANNELS=C0123ABCD (channel IDs, comma-separated) next to
+  SLACK_BUS_INSTANCE in the command below.
+
   Tokens via env: prefer sourcing from ~/.zshrc (as below) over hardcoding here.
   This file ends up in your home dir; tokens at rest in a plist are easy to
   accidentally screen-share or back up unencrypted.
